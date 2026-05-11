@@ -1,103 +1,136 @@
-# Hackathon Prep Scaffold
+# Lex Harvester
 
-Reusable building blocks for the EvenUp x OpenClaw hackathon (PI legal data).
+A web application for harvesting and analyzing legal statutes using AI-powered extraction and semantic search. Built for the EvenUp x OpenClaw hackathon.
 
-## What's here
+## Features
 
-```
-ingest/                    # statute corpus pipeline (see ingest/README.md)
-  sources/                 # per-source fetchers (CA leginfo, NY/TX public.law)
-  parsers/                 # HTML -> StatuteSection JSON + JSONL consolidator
-  cli.py                   # shared argparse helpers (uniform CLI across sources)
-  manifest.py              # append-per-record manifest writer + dedupe
-  _http.py                 # shared httpx wrappers (rate-limit, retry, logging)
+- **Statute Corpus Pipeline**: Automated fetching and parsing of legal statutes from various jurisdictions (CA, NY, TX, etc.)
+- **AI-Powered Extraction**: Uses Claude for structured data extraction from legal texts
+- **Semantic Search**: Local embeddings for fast, relevant statute searches
+- **Web UI**: Modern React interface for browsing statutes, uploading documents, and chatting with AI
+- **File Upload**: Support for PDF and DOCX files with text extraction
+- **API Backend**: FastAPI server providing REST endpoints for all functionality
 
-  scrape.py                # legacy generic fetch helpers
-  parse_pdf.py             # PDF text extraction with vision OCR fallback
-  courtlistener.py         # CourtListener API client
+## Prerequisites
 
-store/
-  db.py                    # SQLite schema with source-tracking for verifiability
+- Python 3.8+ with `uv` package manager
+- Node.js 18+ with `bun` package manager
+- Anthropic API key (for Claude AI)
 
-extract/
-  llm.py                   # Claude tool-use wrapper with strict schema validation
-  schemas.py               # Pre-built Pydantic schemas for PI legal extractions
+## Installation
 
-search/
-  semantic.py              # Chunk -> embed -> store -> query (local embeddings)
-
-api/
-  main.py                  # FastAPI bridge: /api/stats, /api/statutes,
-                           # /api/search, /api/chat — consumed by the React UI
-  statutes_seed.json       # Mock statute list served by /api/statutes
-
-frontend/                  # case-compass React UI ("Lex Harvester")
-  src/routes/              # TanStack Router file-based routes (/, /organizer, /coverage)
-  src/components/          # Page components + shadcn/ui primitives
-  src/lib/api.ts           # Typed client for the FastAPI backend
-
-demo/
-  app.py                   # Legacy Streamlit UI (still works; replaced by frontend/)
-
-data/
-  raw/                     # statute fetcher output (HTML)
-  parsed/                  # statute parser output (JSON + unified JSONL)
-  logs/                    # per-fetcher / per-runner logs
-
-pipeline_example.py        # End-to-end test using all modules together
-test_claude.py             # 30-second sanity check that ANTHROPIC_API_KEY works
-```
-
-## Statute corpus (`ingest/`)
-
-Per-jurisdiction statute fetchers + parsers. Currently covers CA Vehicle
-Code, NY Vehicle & Traffic Law, and TX Transportation Code. See
-[`ingest/README.md`](ingest/README.md) for the full pipeline, CLI reference,
-and instructions for adding new jurisdictions.
-
-```bash
-# Fetch raw HTML (cached on disk; idempotent re-runs)
-uv run python -m ingest.sources.ca_leginfo_pages
-uv run python -m ingest.sources.ny_public_law
-uv run python -m ingest.sources.tx_public_law
-
-# Parse to structured JSON (SHA-cached)
-uv run python -m ingest.parsers.run_ca_leginfo
-uv run python -m ingest.parsers.run_public_law -j NY
-uv run python -m ingest.parsers.run_public_law -j TX
-
-# Consolidate into unified JSONL (auto-discovers sources)
-uv run python -m ingest.parsers.consolidate_jsonl
-# -> data/parsed/jsonl/{ca,ny,tx}/<CODE>.jsonl
-```
-
-## Day-of workflow
-
-1. **Hackathon morning** — once you receive your API key:
+1. **Clone the repository:**
    ```bash
-   nano .env                                    # add real ANTHROPIC_API_KEY
-   uv run python test_claude.py                 # → "setup works"
-   uv run python pipeline_example.py            # full pipeline smoke test
+   git clone https://github.com/FouzanAbdullah/lexharvester-hackathon.git
+   cd lexharvester-hackathon
    ```
 
-   Then start the dev servers (in separate terminals):
+2. **Set up Python environment:**
    ```bash
-   uv run uvicorn api.main:app --reload --port 8000   # Python API on :8000
-   cd frontend && bun install && bun run dev          # React UI on :3000
+   uv sync
    ```
 
-2. **First 30 min after eval drops** — do NOT code. Read tiers, pick one,
-   sketch the data flow on paper, decide team roles.
+3. **Set up frontend dependencies:**
+   ```bash
+   cd frontend
+   bun install
+   cd ..
+   ```
 
-3. **Build phase**:
-   - For statute-corpus extensions: drop a new fetcher under
-     `ingest/sources/<slug>.py`. `consolidate_jsonl` will auto-discover it.
-   - For non-statute sources: extend `ingest/scrape.py` or
-     `ingest/courtlistener.py`.
-   - Modify `extract/schemas.py` for the specific data to extract.
-   - Storage / search / demo stay as-is.
+## Setup
 
-4. **3:45pm** — stop coding, rehearse demo. Code freeze at 4pm.
+1. **Configure environment variables:**
+   Create a `.env` file in the root directory:
+   ```bash
+   ANTHROPIC_API_KEY=your_anthropic_api_key_here
+   ```
+
+2. **Test the setup:**
+   ```bash
+   uv run python test_claude.py
+   ```
+   This should output "setup works" if your API key is valid.
+
+## Running the Application
+
+1. **Start the backend API server:**
+   ```bash
+   uv run uvicorn api.main:app --reload --port 8000
+   ```
+
+2. **Start the frontend development server:**
+   ```bash
+   cd frontend
+   bun run dev
+   ```
+
+3. **Open your browser:**
+   Navigate to `http://localhost:3000` to access the Lex Harvester web interface.
+
+## Usage
+
+### Web Interface
+- **Browse Statutes**: View and search through legal statutes by jurisdiction
+- **Upload Files**: Upload PDF or DOCX files for text extraction and analysis
+- **AI Chat**: Ask questions about uploaded documents or statutes using the integrated chat feature
+- **Semantic Search**: Find relevant statutes using natural language queries
+
+### API Endpoints
+- `GET /api/statutes` - List available statutes
+- `GET /api/search?q=query` - Search statutes semantically
+- `POST /api/chat` - Chat with AI about statutes/documents
+- `POST /api/upload` - Upload and process documents
+- `GET /api/uploads` - List uploaded files
+- `DELETE /api/uploads/{id}` - Delete uploaded files
+
+### Command Line Tools
+- **Run full pipeline test:**
+  ```bash
+  uv run python pipeline_example.py
+  ```
+
+- **Fetch and parse statutes:**
+  ```bash
+  # Fetch raw data
+  uv run python -m ingest.sources.ca_leginfo_pages
+  uv run python -m ingest.sources.ny_public_law
+  uv run python -m ingest.sources.tx_public_law
+
+  # Parse to JSON
+  uv run python -m ingest.parsers.run_ca_leginfo
+  uv run python -m ingest.parsers.run_public_law -j NY
+  uv run python -m ingest.parsers.run_public_law -j TX
+
+  # Consolidate
+  uv run python -m ingest.parsers.consolidate_jsonl
+  ```
+
+## Project Structure
+
+```
+lexharvester/
+├── api/                    # FastAPI backend
+├── frontend/               # React web UI
+├── ingest/                 # Data ingestion pipeline
+├── store/                  # Database and storage
+├── extract/                # AI extraction tools
+├── search/                 # Semantic search
+├── data/                   # Raw and parsed data
+├── scripts/                # Utility scripts
+└── demo/                   # Legacy demo UI
+```
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make your changes
+4. Test thoroughly
+5. Submit a pull request
+
+## License
+
+This project is part of the EvenUp x OpenClaw hackathon. See individual files for licensing information.
 
 ## Local Postgres (pgvector)
 
