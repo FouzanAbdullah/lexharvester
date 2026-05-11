@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { StatuteListItem } from "@/components/StatuteListItem";
@@ -7,7 +7,7 @@ import { StatuteDetail } from "@/components/StatuteDetail";
 import { MainChat } from "@/components/MainChat";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { FACTOR_CATEGORIES, type Statute } from "@/lib/statutes";
-import { api } from "@/lib/api";
+import { api, type AttachedFile, type UploadMetadata } from "@/lib/api";
 import { useProjects } from "@/lib/projects";
 import { Search, Sparkles } from "lucide-react";
 
@@ -52,6 +52,43 @@ function HarvesterPage() {
   const [chatStatutes, setChatStatutes] = useState<Map<string, Statute>>(
     () => new Map(),
   );
+  const [uploadedAttachments, setUploadedAttachments] = useState<AttachedFile[]>([]);
+  const queryClient = useQueryClient();
+  const { data: uploads = [], isFetching: loadingUploads } = useQuery({
+    queryKey: ["uploads"],
+    queryFn: api.uploads,
+    staleTime: 30_000,
+    keepPreviousData: true,
+  });
+
+  const attachUpload = async (uploadId: string) => {
+    try {
+      const upload = await api.getUpload(uploadId);
+      setUploadedAttachments((prev) =>
+        prev.some((a) => a.filename === upload.filename)
+          ? prev
+          : [...prev, { filename: upload.filename, text: upload.text }],
+      );
+    } catch (err) {
+      window.alert(
+        err instanceof Error ? err.message : "Unable to load uploaded file.",
+      );
+    }
+  };
+
+  const deleteUpload = async (uploadId: string, filename: string) => {
+    if (!window.confirm(`Delete uploaded file "${filename}"?`)) return;
+    try {
+      await api.deleteUpload(uploadId);
+      queryClient.invalidateQueries({ queryKey: ["uploads"] });
+      setUploadedAttachments((prev) => prev.filter((a) => a.filename !== filename));
+    } catch (err) {
+      window.alert(
+        err instanceof Error ? err.message : "Unable to delete uploaded file.",
+      );
+    }
+  };
+
   const mergeChatStatutes = (incoming: Statute[]) => {
     if (incoming.length === 0) return;
     setChatStatutes((prev) => {
@@ -190,6 +227,63 @@ function HarvesterPage() {
                 })}
               </div>
             </div>
+            <div className="space-y-3">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1.5">
+                  Uploaded files
+                </div>
+                <div className="space-y-2">
+                  {loadingUploads ? (
+                    <div className="text-xs text-muted-foreground">Loading uploads…</div>
+                  ) : uploads.length > 0 ? (
+                    uploads.map((upload) => {
+                      const attached = uploadedAttachments.some(
+                        (a) => a.filename === upload.filename,
+                      );
+                      return (
+                        <div
+                          key={upload.id}
+                          className="rounded-full border border-border bg-card px-3 py-2 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium truncate">
+                              {upload.filename}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {Math.round(upload.char_count / 1000)}k chars · {upload.ingested ? "In corpus" : "Temp storage"}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => attachUpload(upload.id)}
+                              disabled={attached}
+                              className={[
+                                "text-[11px] px-2 py-1 rounded-full border transition-colors",
+                                attached
+                                  ? "bg-secondary text-muted-foreground border-border"
+                                  : "bg-primary text-primary-foreground border-primary hover:opacity-90",
+                              ].join(" ")}
+                            >
+                              {attached ? "Attached" : "Attach"}
+                            </button>
+                            <button
+                              onClick={() => deleteUpload(upload.id, upload.filename)}
+                              className="text-[11px] px-2 py-1 rounded-full border border-destructive text-destructive hover:bg-destructive/10"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="text-xs text-muted-foreground">
+                      No uploaded files yet.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
             <div>
               <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1.5">
                 Contributing Factor
@@ -256,6 +350,8 @@ function HarvesterPage() {
           <MainChat
             onSelectStatute={setSelectedId}
             onChatStatutes={mergeChatStatutes}
+            attachments={uploadedAttachments}
+            setAttachments={setUploadedAttachments}
           />
         </main>
       </div>

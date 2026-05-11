@@ -1,19 +1,11 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-<<<<<<< Updated upstream
-import { Scale, BookOpen, FolderOpen, Upload, DollarSign } from "lucide-react";
-=======
 import { Scale, BookOpen, FolderOpen, Upload } from "lucide-react";
->>>>>>> Stashed changes
 import { api } from "@/lib/api";
 
 const nav = [
   { to: "/", label: "Harvester", icon: BookOpen },
   { to: "/projects", label: "Projects", icon: FolderOpen },
-<<<<<<< Updated upstream
-  { to: "/comparables", label: "Comparables", icon: DollarSign },
-=======
->>>>>>> Stashed changes
   { to: "/upload", label: "Upload", icon: Upload },
 ] as const;
 

@@ -65,7 +65,9 @@ FACTOR_CATEGORIES: list[str] = [
 ]
 DEFAULT_MAX_TOOL_ITERATIONS = 4
 DEFAULT_MAX_TOKENS = 2048
-DEFAULT_EFFORT = "high"
+# `medium` keeps replies snappy (~5-15s) while still letting Opus 4.7 do
+# multi-step tool use. `high` regularly pushed past 60s on demo machines.
+DEFAULT_EFFORT = "medium"
 
 # Curated multi-state statute Postgres (lives in `new_api/docker-compose.yml`).
 # Override with POSTGRES_DSN env var if you point at something else.
@@ -486,14 +488,124 @@ class ChatWrapper:
                 })
         return results
 
+    # ---------- SQLite fallback for statute search ----------
+
+    _SQLITE_STATE_TO_CODE = {
+        "California": "CA",
+        "New York": "NY",
+        "Texas": "TX",
+        "Colorado": "CO",
+        "Florida": "FL",
+        "Nevada": "NV",
+        "Oregon": "OR",
+    }
+
+    def _sqlite_search_statutes(
+        self,
+        *,
+        query: str,
+        jurisdiction: Optional[str],
+        code: Optional[str],
+        factors: Optional[list[str]],
+        top_k: int,
+    ) -> list[dict]:
+        """Mirror of `_run_search`'s Postgres query, but against the SQLite
+        documents table. Returns rows in the same schema the Postgres branch
+        uses (jurisdiction_code, canonical_citation, complete_statute, ...)."""
+        import json as _json
+        import sqlite3
+
+        with self.db.conn() as c:
+            rows = c.execute(
+                "SELECT id, source_url, raw_text, metadata FROM documents"
+            ).fetchall()
+
+        wanted_jur = jurisdiction.strip().upper() if jurisdiction else None
+        wanted_code = code.strip().lower() if code else None
+        wanted_factors = (
+            {f.strip() for f in factors if f and f.strip()}
+            if factors else None
+        )
+        tokens = [t for t in (query or "").lower().split() if t]
+
+        out: list[dict] = []
+        for row in rows:
+            try:
+                meta = _json.loads(row["metadata"]) if row["metadata"] else {}
+            except (TypeError, ValueError):
+                meta = {}
+            # Skip non-statute docs (uploads, opinions).
+            if meta.get("upload"):
+                continue
+
+            state = (meta.get("state") or meta.get("jurisdiction") or "").strip()
+            jc = self._SQLITE_STATE_TO_CODE.get(state) or (state[:2].upper() or "??")
+            if wanted_jur and jc != wanted_jur:
+                continue
+
+            cn = (meta.get("code_name") or "").strip()
+            if wanted_code and wanted_code not in cn.lower():
+                continue
+
+            row_factors = list(meta.get("factors") or [])
+            gold = (meta.get("category_gold") or "").strip()
+            if gold and gold not in row_factors:
+                row_factors.append(gold)
+            if wanted_factors and not (wanted_factors & set(row_factors)):
+                continue
+
+            text = row["raw_text"] or ""
+            sec = (meta.get("section") or "").strip()
+            title = (meta.get("statute_name") or "").strip()
+            if tokens:
+                hay = f"{title} {sec} {text}".lower()
+                if not all(t in hay for t in tokens):
+                    continue
+
+            citation = (meta.get("citation") or "").strip()
+            cit_full = f"{citation} § {sec}".strip(" §") if citation or sec else ""
+            out.append({
+                "id": str(row["id"]),
+                "jurisdiction_code": jc,
+                "jurisdiction_name": state or jc,
+                "code_name": cn or "Code",
+                "section_number": sec,
+                "canonical_citation": cit_full or None,
+                "title": title or cit_full or sec,
+                "complete_statute": text,
+                "plain_english_summary": None,
+                "source_url": row["source_url"] or "",
+                "source_name": None,
+                "factors": row_factors,
+                "updated_at": None,
+            })
+
+            if len(out) >= top_k:
+                break
+
+        return out
+
     # ---------- Postgres helpers ----------
+
+    # Once we fail to reach Postgres, stop trying. Otherwise every chat tool
+    # call burns 30s on TCP retries and the agentic loop never finishes.
+    _pg_unavailable: bool = False
 
     @contextmanager
     def _pg_conn(self):
+        if ChatWrapper._pg_unavailable:
+            raise RuntimeError("Statutes Postgres marked unavailable for this process")
+
         import psycopg
         from psycopg.rows import dict_row
 
-        conn = psycopg.connect(self.statutes_dsn, row_factory=dict_row)
+        try:
+            conn = psycopg.connect(
+                self.statutes_dsn, row_factory=dict_row, connect_timeout=1
+            )
+        except Exception:
+            ChatWrapper._pg_unavailable = True
+            raise
         try:
             yield conn
         finally:
@@ -707,10 +819,16 @@ class ChatWrapper:
         try:
             with self._pg_conn() as c:
                 rows = c.execute(sql, params).fetchall()
-        except Exception as e:
-            return (
-                f"Statute database is unreachable ({e}). "
-                f"Verify Postgres is running on 5433 (new_api/docker-compose.yml)."
+        except Exception:
+            # Postgres unavailable — fall through to SQLite. Don't tell Claude
+            # the DB is down: the SQLite mirror has the same statutes (just no
+            # plain_english_summary). This keeps the agentic loop productive.
+            rows = self._sqlite_search_statutes(
+                query=query,
+                jurisdiction=jurisdiction,
+                code=code,
+                factors=factors,
+                top_k=top_k,
             )
 
         # Build a human-readable description of the filter set for the

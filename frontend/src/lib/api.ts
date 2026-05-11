@@ -39,6 +39,22 @@ export type UploadResponse = {
   ingested: boolean;
   doc_id: number | null;
   chunks: number;
+  upload_id?: string;
+  uploaded_at?: string;
+};
+
+export type UploadMetadata = {
+  id: string;
+  filename: string;
+  size: number;
+  char_count: number;
+  uploaded_at: string;
+  ingested: boolean;
+  doc_id: number | null;
+};
+
+export type UploadDetail = UploadMetadata & {
+  text: string;
 };
 
 export type StatutesQuery = {
@@ -62,22 +78,17 @@ export const api = {
     jsonFetch<{ documents: number; chunks: number; extractions: number }>(
       "/api/stats",
     ),
-<<<<<<< Updated upstream
-  statutes: () => jsonFetch<Statute[]>("/api/statutes"),
-  comparables: () => jsonFetch<Comparable[]>("/api/comparables"),
-  search: (query: string, top_k = 10, jurisdictions: string[] = []) =>
-=======
   statutes: (params: StatutesQuery = {}) => {
     const sp = new URLSearchParams();
     if (params.q?.trim()) sp.set("q", params.q.trim());
-    if (params.jurisdiction?.trim()) sp.set("jurisdiction", params.jurisdiction.trim());
+    if (params.jurisdiction?.trim())
+      sp.set("jurisdiction", params.jurisdiction.trim());
     if (params.factors?.trim()) sp.set("factors", params.factors.trim());
     if (params.limit) sp.set("limit", String(params.limit));
     const qs = sp.toString();
     return jsonFetch<StatuteList>(`/api/statutes${qs ? `?${qs}` : ""}`);
   },
-  search: (query: string, top_k = 10) =>
->>>>>>> Stashed changes
+  search: (query: string, top_k = 10, jurisdictions: string[] = []) =>
     jsonFetch<SearchHit[]>("/api/search", {
       method: "POST",
       body: JSON.stringify({ query, top_k, jurisdictions }),
@@ -108,5 +119,16 @@ export const api = {
       throw new Error(`${res.status} ${res.statusText} — ${body}`);
     }
     return res.json();
+  },
+  uploads: () => jsonFetch<UploadMetadata[]>("/api/uploads"),
+  getUpload: (uploadId: string) => jsonFetch<UploadDetail>(`/api/uploads/${uploadId}`),
+  deleteUpload: async (uploadId: string): Promise<void> => {
+    const res = await fetch(`${API_BASE}/api/uploads/${uploadId}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`${res.status} ${res.statusText} — ${body}`);
+    }
   },
 };

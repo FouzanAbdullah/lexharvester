@@ -26,8 +26,10 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
@@ -39,6 +41,9 @@ from search.semantic import SemanticIndex
 
 
 load_dotenv()
+
+UPLOADS_DIR = Path(__file__).resolve().parent / "uploads"
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = os.environ.get("HACKATHON_DB", "hackathon.db")
 STATUTES_DSN = (
@@ -160,6 +165,22 @@ class UploadResponse(BaseModel):
     ingested: bool = False
     doc_id: Optional[int] = None
     chunks: int = 0
+    upload_id: Optional[str] = None
+    uploaded_at: Optional[str] = None
+
+
+class UploadSummary(BaseModel):
+    id: str
+    filename: str
+    size: int
+    char_count: int
+    uploaded_at: str
+    ingested: bool = False
+    doc_id: Optional[int] = None
+
+
+class UploadDetail(UploadSummary):
+    text: str
 
 
 class StatuteList(BaseModel):
@@ -392,14 +413,17 @@ def _load_statutes_from_db() -> list[dict]:
     if not rows:
         return []
 
-    # Hydrate extractions in one query per doc (corpus is small; fine here).
     out = []
     for row in rows:
         d = dict(row)
         d["metadata"] = json.loads(d["metadata"]) if d["metadata"] else {}
         if not _is_statute_doc(d["source_url"], d["metadata"]):
             continue
-        d["_extractions"] = db.get_extractions_for_doc(d["id"])
+        # NB: skip the per-row get_extractions_for_doc lookup. With 8k+
+        # statutes that's 8k extra queries on every list call — multi-second
+        # latency for nothing the sidebar uses. The detail view can fetch
+        # extractions on demand if/when it needs them.
+        d["_extractions"] = []
         out.append(_doc_to_statute(d))
     return out
 
@@ -407,13 +431,32 @@ def _load_statutes_from_db() -> list[dict]:
 # ---------- Postgres-backed statute search (curated multi-state corpus) ----------
 
 
+# Module-level cache: once we fail to reach Postgres, stop trying for the
+# lifetime of the process. Otherwise every /api/statutes call burns 4+
+# minutes on TCP retries before falling back to SQLite.
+_PG_UNAVAILABLE = False
+
+
 @contextmanager
 def _statutes_pg_conn():
-    """Open a short-lived connection to the curated statutes Postgres (5433)."""
+    """Open a short-lived connection to the curated statutes Postgres (5433).
+
+    Bails fast (1s connect timeout) so the SQLite fallback isn't blocked
+    when Docker Postgres isn't running."""
+    global _PG_UNAVAILABLE
+    if _PG_UNAVAILABLE:
+        raise RuntimeError("Postgres marked unavailable for this process")
+
     import psycopg
     from psycopg.rows import dict_row
 
-    conn = psycopg.connect(STATUTES_DSN, row_factory=dict_row)
+    try:
+        conn = psycopg.connect(
+            STATUTES_DSN, row_factory=dict_row, connect_timeout=1
+        )
+    except Exception:
+        _PG_UNAVAILABLE = True
+        raise
     try:
         yield conn
     finally:
@@ -607,10 +650,89 @@ def list_statutes(
         items, total = _search_statutes_pg(q, jurisdiction, factors, limit)
         return {"items": items, "total": total}
     except Exception:
-        # Don't take the UI down when the curated DB isn't running.
-        real = _load_statutes_from_db()
-        fallback = real if real else _load_seed_statutes()
-        return {"items": fallback, "total": len(fallback)}
+        # Filter on RAW SQLite rows first, then shape only the survivors.
+        # Avoids shaping 8k+ statutes on every list call.
+        return _list_statutes_sqlite(q, jurisdiction, factors, limit)
+
+
+def _list_statutes_sqlite(
+    q: Optional[str],
+    jurisdiction: Optional[str],
+    factors: Optional[str],
+    limit: int,
+) -> dict:
+    """SQLite-backed fallback for /api/statutes when the curated Postgres
+    is unreachable. Filters on raw rows so we only pay the shape cost for
+    items we actually return."""
+    db = get_db()
+    with db.conn() as c:
+        rows = c.execute(
+            "SELECT id, source_url, raw_text, metadata, fetched_at "
+            "FROM documents ORDER BY id"
+        ).fetchall()
+
+    wanted_jurs: set[str] | None = None
+    if jurisdiction and jurisdiction.strip():
+        wanted_jurs = {
+            code.strip().upper() for code in jurisdiction.split(",") if code.strip()
+        }
+    wanted_factors: set[str] | None = None
+    if factors and factors.strip():
+        wanted_factors = {f.strip() for f in factors.split(",") if f.strip()}
+    terms = [t for t in (q or "").lower().split() if t]
+
+    matched_raw: list[dict] = []
+    for row in rows:
+        meta = json.loads(row["metadata"]) if row["metadata"] else {}
+        if not _is_statute_doc(row["source_url"], meta):
+            continue
+
+        if wanted_jurs:
+            # metadata stores the full state name; map to 2-letter codes.
+            state_name = (meta.get("state") or meta.get("jurisdiction") or "").strip()
+            code_guess = _STATE_TO_CODE.get(state_name) or state_name[:2].upper()
+            if code_guess not in wanted_jurs:
+                continue
+
+        if wanted_factors:
+            row_factors = set(meta.get("factors") or [])
+            gold = (meta.get("category_gold") or "").strip()
+            if gold:
+                row_factors.add(gold)
+            if not (wanted_factors & row_factors):
+                continue
+
+        if terms:
+            hay = (
+                f"{meta.get('statute_name', '')} {meta.get('section', '')} "
+                f"{row['raw_text'] or ''}"
+            ).lower()
+            if not all(t in hay for t in terms):
+                continue
+
+        d = dict(row)
+        d["metadata"] = meta
+        matched_raw.append(d)
+
+    capped_limit = max(1, min(int(limit or 50), 50))
+    sliced = matched_raw[:capped_limit]
+    items = [_doc_to_statute({**d, "_extractions": []}) for d in sliced]
+    if not matched_raw:
+        # Empty DB: fall back to the bundled seed JSON.
+        seed = _load_seed_statutes()
+        return {"items": seed[:capped_limit], "total": len(seed)}
+    return {"items": items, "total": len(matched_raw)}
+
+
+_STATE_TO_CODE = {
+    "California": "CA",
+    "New York": "NY",
+    "Texas": "TX",
+    "Colorado": "CO",
+    "Florida": "FL",
+    "Nevada": "NV",
+    "Oregon": "OR",
+}
 
 
 @app.get("/api/comparables", response_model=list[Comparable])
@@ -857,6 +979,67 @@ def _extract_text(filename: str, content: bytes) -> str:
     )
 
 
+def safe_filename(filename: str) -> str:
+    return Path(filename).name or "upload"
+
+
+def _upload_metadata_path(upload_id: str) -> Path:
+    return UPLOADS_DIR / f"{upload_id}.json"
+
+
+def _upload_text_path(upload_id: str) -> Path:
+    return UPLOADS_DIR / f"{upload_id}.txt"
+
+
+def _upload_raw_path(upload_id: str, filename: str) -> Path:
+    return UPLOADS_DIR / f"{upload_id}-{safe_filename(filename)}"
+
+
+def _validate_upload_id(upload_id: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload id")
+    return upload_id
+
+
+def _save_uploaded_file(
+    upload_id: str,
+    filename: str,
+    raw: bytes,
+    text: str,
+    uploaded_at: str,
+    ingested: bool = False,
+    doc_id: Optional[int] = None,
+) -> None:
+    metadata = {
+        "id": upload_id,
+        "filename": filename,
+        "size": len(raw),
+        "char_count": len(text),
+        "uploaded_at": uploaded_at,
+        "ingested": ingested,
+        "doc_id": doc_id,
+    }
+    _upload_metadata_path(upload_id).write_text(json.dumps(metadata), encoding="utf-8")
+    _upload_text_path(upload_id).write_text(text, encoding="utf-8")
+    _upload_raw_path(upload_id, filename).write_bytes(raw)
+
+
+def _load_upload_metadata(upload_id: str) -> dict[str, Any]:
+    _validate_upload_id(upload_id)
+    path = _upload_metadata_path(upload_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Upload not found")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_upload_text(upload_id: str) -> str:
+    _validate_upload_id(upload_id)
+    path = _upload_text_path(upload_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Upload text missing")
+    return path.read_text(encoding="utf-8")
+
+
 @app.post("/api/upload", response_model=UploadResponse)
 async def upload(file: UploadFile = File(...), ingest: bool = Form(False)):
     raw = await file.read()
@@ -875,21 +1058,27 @@ async def upload(file: UploadFile = File(...), ingest: bool = Form(False)):
             detail="No extractable text found (scanned PDF or empty document).",
         )
 
+    upload_id = uuid4().hex
+    filename = safe_filename(file.filename or "upload")
+    uploaded_at = datetime.utcnow().isoformat() + "Z"
+
     resp = UploadResponse(
-        filename=file.filename or "upload",
+        filename=filename,
         size=len(raw),
         char_count=len(text),
         text=text,
+        upload_id=upload_id,
+        uploaded_at=uploaded_at,
     )
 
     if ingest:
         db = get_db()
         idx = get_index()
-        source_url = f"upload://{file.filename or 'upload'}"
+        source_url = f"upload://{filename}"
         doc_id = db.insert_document(
             source_url=source_url,
             raw_text=text,
-            metadata={"upload": True, "filename": file.filename, "size": len(raw)},
+            metadata={"upload": True, "filename": filename, "size": len(raw)},
         )
         # Re-index: remove existing chunks for this doc first.
         with db.conn() as c:
@@ -899,4 +1088,38 @@ async def upload(file: UploadFile = File(...), ingest: bool = Form(False)):
         resp.doc_id = doc_id
         resp.chunks = n_chunks
 
+    _save_uploaded_file(
+        upload_id,
+        filename,
+        raw,
+        text,
+        uploaded_at=uploaded_at,
+        ingested=resp.ingested,
+        doc_id=resp.doc_id,
+    )
     return resp
+
+
+@app.get("/api/uploads", response_model=list[UploadSummary])
+def list_uploads():
+    items: list[UploadSummary] = []
+    for metadata_path in sorted(UPLOADS_DIR.glob("*.json"), reverse=True):
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+        items.append(UploadSummary(**data))
+    return items
+
+
+@app.get("/api/uploads/{upload_id}", response_model=UploadDetail)
+def get_upload(upload_id: str):
+    data = _load_upload_metadata(upload_id)
+    text = _load_upload_text(upload_id)
+    return UploadDetail(**data, text=text)
+
+
+@app.delete("/api/uploads/{upload_id}")
+def delete_upload(upload_id: str):
+    metadata = _load_upload_metadata(upload_id)
+    _upload_metadata_path(upload_id).unlink(missing_ok=True)
+    _upload_text_path(upload_id).unlink(missing_ok=True)
+    _upload_raw_path(upload_id, metadata.get("filename", "upload")).unlink(missing_ok=True)
+    return {"detail": "Upload deleted"}

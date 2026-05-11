@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Send, Sparkles, Scale, Loader2, Paperclip, X, Eraser } from "lucide-react";
 import { api, type AttachedFile } from "@/lib/api";
 import type { Statute } from "@/lib/statutes";
@@ -125,6 +125,8 @@ interface Props {
   // The parent merges these into a lookup map so clicking a chat-card opens
   // the StatuteDetail drawer even for statutes not currently in the sidebar.
   onChatStatutes?: (statutes: Statute[]) => void;
+  attachments?: AttachedFile[];
+  setAttachments?: Dispatch<SetStateAction<AttachedFile[]>>;
 }
 
 function linkify(text: string) {
@@ -172,7 +174,7 @@ function renderText(text: string) {
   });
 }
 
-export function MainChat({ onSelectStatute, onChatStatutes }: Props) {
+export function MainChat({ onSelectStatute, onChatStatutes, attachments: externalAttachments, setAttachments: externalSetAttachments }: Props) {
   const [messages, updateMessages] = useChatHistory();
   // Seed a one-shot greeting if this is the first visit.
   useEffect(() => {
@@ -183,7 +185,9 @@ export function MainChat({ onSelectStatute, onChatStatutes }: Props) {
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [attachments, setAttachments] = useState<AttachedFile[]>([]);
+  const [internalAttachments, setInternalAttachments] = useState<AttachedFile[]>([]);
+  const attachments = externalAttachments ?? internalAttachments;
+  const setAttachments = externalSetAttachments ?? setInternalAttachments;
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -242,22 +246,6 @@ export function MainChat({ onSelectStatute, onChatStatutes }: Props) {
     setAttachments([]);
     setBusy(true);
 
-<<<<<<< Updated upstream
-    // Detect jurisdictions from the user's message ONLY — not Claude's reply.
-    // A TX-focused question shouldn't drag in CA just because Claude mentioned
-    // it tangentially. Pass the result through to /api/search so the database
-    // does the filtering (otherwise off-state hits eat the top_k budget).
-    const jurisdictions = Array.from(detectJurisdictions(text));
-    try {
-      const [chatRes, hitsRes] = await Promise.allSettled([
-        api.chat({
-          message: text || "Please analyze the attached file(s).",
-          history: priorHistory,
-          attached_files: attachedNow,
-        }),
-        api.search(text || filenames.join(" "), 6, jurisdictions),
-      ]);
-=======
     let answer: string;
     let pulled: Statute[] = [];
     try {
@@ -273,36 +261,14 @@ export function MainChat({ onSelectStatute, onChatStatutes }: Props) {
         err instanceof Error ? err.message : "unknown error"
       })_`;
     }
->>>>>>> Stashed changes
 
     // Cap at 4 cards per message; same limit as before, just now sourced from
     // the model's actual tool calls instead of regex over the response text.
     const matched = pulled.slice(0, 4);
 
-<<<<<<< Updated upstream
-      // Prefer the EXACT statutes Claude cited in its reply (parsed from
-      // citation patterns like "Cal. Veh. Code § 23152"). Only fall back to
-      // the parallel /api/search hits when Claude didn't cite anything specific.
-      const conversationJurisdictions = detectJurisdictions(text, answer);
-      const cited = resolveCitedStatutes(answer, statutes, conversationJurisdictions).slice(0, 4);
-      let matched: Statute[] = cited;
-      if (matched.length === 0 && hitsRes.status === "fulfilled") {
-        const seen = new Set<string>();
-        const fallback: Statute[] = [];
-        for (const h of hitsRes.value) {
-          const stat = statutes.find((s) => s.source.url === h.source_url);
-          if (!stat || seen.has(stat.id)) continue;
-          seen.add(stat.id);
-          fallback.push(stat);
-          if (fallback.length >= 4) break;
-        }
-        matched = fallback;
-      }
-=======
     // Lift the full set up to the page so the StatuteDetail drawer can resolve
     // them by id when a card is clicked — even if they're not in the sidebar.
     if (pulled.length > 0) onChatStatutes?.(pulled);
->>>>>>> Stashed changes
 
     updateMessages((m) =>
       m.map((msg) =>
