@@ -21,8 +21,8 @@ A web application for harvesting and analyzing legal statutes using AI-powered e
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/FouzanAbdullah/lexharvester-hackathon.git
-   cd lexharvester-hackathon
+   git clone https://github.com/FouzanAbdullah/lexharvester.git
+   cd lexharvester
    ```
 
 2. **Set up Python environment:**
@@ -65,7 +65,7 @@ A web application for harvesting and analyzing legal statutes using AI-powered e
    ```
 
 3. **Open your browser:**
-   Navigate to `http://localhost:3000` to access the Lex Harvester web interface.
+   Navigate to `http://localhost:8080` to access the Lex Harvester web interface.
 
 ## Usage
 
