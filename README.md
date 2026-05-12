@@ -1,240 +1,106 @@
-# Lex Harvester
+<div align="center">
 
-A web application for harvesting and analyzing legal statutes using AI-powered extraction and semantic search. Built for the EvenUp x OpenClaw hackathon.
+<img width="212" height="79" alt="image" src="https://github.com/user-attachments/assets/dadff85a-3b57-4d83-adba-96a3d845b892" />
 
-## Features
 
-- **Statute Corpus Pipeline**: Automated fetching and parsing of legal statutes from various jurisdictions (CA, NY, TX, etc.)
-- **AI-Powered Extraction**: Uses Claude for structured data extraction from legal texts
-- **Semantic Search**: Local embeddings for fast, relevant statute searches
-- **Web UI**: Modern React interface for browsing statutes, uploading documents, and chatting with AI
-- **File Upload**: Support for PDF and DOCX files with text extraction
-- **API Backend**: FastAPI server providing REST endpoints for all functionality
+### A research workbench for personal injury attorneys — built at the EvenUp × OpenClaw Hackathon.
 
-## Prerequisites
 
-- Python 3.8+ with `uv` package manager
-- Node.js 18+ with `bun` package manager
-- Anthropic API key (for Claude AI)
+</div>
 
-## Installation
+---
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/FouzanAbdullah/lexharvester.git
-   cd lexharvester
-   ```
+<details>
+<summary>📋 Table of Contents</summary>
 
-2. **Set up Python environment:**
-   ```bash
-   uv sync
-   ```
+1. [About The Project](#about-the-project)
+   - [Features](#features)
+   - [Built With](#built-with)
+2. [Getting Started](#getting-started)
+3. [Legal Data Coverage](#legal-data-coverage)
+4. [Key Design Decisions](#key-design-decisions)
+5. [License](#license)
 
-3. **Set up frontend dependencies:**
-   ```bash
-   cd frontend
-   bun install
-   cd ..
-   ```
+</details>
 
-## Setup
+---
 
-1. **Configure environment variables:**
-   Create a `.env` file in the root directory:
-   ```bash
-   ANTHROPIC_API_KEY=your_anthropic_api_key_here
-   ```
+## About The Project
+<img width="2559" height="1175" alt="image" src="https://github.com/user-attachments/assets/69b0399c-11d0-4d75-bb61-01e420f8562d" />
 
-2. **Test the setup:**
-   ```bash
-   uv run python test_claude.py
-   ```
-   This should output "setup works" if your API key is valid.
 
-## Running the Application
 
-1. **Start the backend API server:**
-   ```bash
-   uv run uvicorn api.main:app --reload --port 8000
-   ```
+**Lex Harvester** is a research workbench for personal injury attorneys. It helps lawyers surface relevant statutes, pull comparable verdicts, and spot gaps in their research — with every result traceable back to a verified public source.
 
-2. **Start the frontend development server:**
-   ```bash
-   cd frontend
-   bun run dev
-   ```
+In law, getting something wrong has real consequences. That principle drove every decision we made: if a source couldn't be verified, the answer wasn't used.
 
-3. **Open your browser:**
-   Navigate to `http://localhost:8080` to access the Lex Harvester web interface.
+### Features
 
-## Usage
+- **Statute search** — query across CA, NY, and TX vehicle and traffic law to find relevant statutes instantly
+- **Damages comparables** — surface verdicts from similar cases, each linked to a verified source
+- **Research gap detection** — identify areas of a case that lack supporting precedent or statute
+- **Source-verified outputs** — every result traces back to a real public document; unverifiable answers are discarded
 
-### Web Interface
-- **Browse Statutes**: View and search through legal statutes by jurisdiction
-- **Upload Files**: Upload PDF or DOCX files for text extraction and analysis
-- **AI Chat**: Ask questions about uploaded documents or statutes using the integrated chat feature
-- **Semantic Search**: Find relevant statutes using natural language queries
+### Built With
 
-### API Endpoints
-- `GET /api/statutes` - List available statutes
-- `GET /api/search?q=query` - Search statutes semantically
-- `POST /api/chat` - Chat with AI about statutes/documents
-- `POST /api/upload` - Upload and process documents
-- `GET /api/uploads` - List uploaded files
-- `DELETE /api/uploads/{id}` - Delete uploaded files
+| Layer | Tech |
+|-------|------|
+| LLM | Anthropic Claude |
+| Backend | FastAPI + SQLite |
+| Frontend | React + Vite + shadcn/ui |
+| Search | Local semantic embeddings (no API cost) |
 
-### Command Line Tools
-- **Run full pipeline test:**
-  ```bash
-  uv run python pipeline_example.py
-  ```
+---
 
-- **Fetch and parse statutes:**
-  ```bash
-  # Fetch raw data
-  uv run python -m ingest.sources.ca_leginfo_pages
-  uv run python -m ingest.sources.ny_public_law
-  uv run python -m ingest.sources.tx_public_law
+## Getting Started
 
-  # Parse to JSON
-  uv run python -m ingest.parsers.run_ca_leginfo
-  uv run python -m ingest.parsers.run_public_law -j NY
-  uv run python -m ingest.parsers.run_public_law -j TX
+Add your API key, then verify setup:
 
-  # Consolidate
-  uv run python -m ingest.parsers.consolidate_jsonl
-  ```
-
-## Project Structure
-
-```
-lexharvester/
-├── api/                    # FastAPI backend
-├── frontend/               # React web UI
-├── ingest/                 # Data ingestion pipeline
-├── store/                  # Database and storage
-├── extract/                # AI extraction tools
-├── search/                 # Semantic search
-├── data/                   # Raw and parsed data
-├── scripts/                # Utility scripts
-└── demo/                   # Legacy demo UI
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## License
-
-This project is part of the EvenUp x OpenClaw hackathon. See individual files for licensing information.
-
-## Local Postgres (pgvector)
-
-This repo includes a local Postgres setup that auto-initializes your schema:
-- `store/schema_postgres.sql` (tables + indexes)
-- `docker-compose.postgres.yml` (local DB service)
-
-Start local Postgres:
 ```bash
-docker compose -f docker-compose.postgres.yml up -d
+nano .env                        # add ANTHROPIC_API_KEY
+uv run python test_claude.py     # → "setup works"
 ```
 
-Set DSN and load statutes into `statutes`:
+Start the dev servers (separate terminals):
+
 ```bash
-export POSTGRES_DSN="postgresql://postgres:postgres@localhost:5432/hackathon"
-uv run python scripts/load_released_set.py
+uv run uvicorn api.main:app --reload --port 8000   # API on :8000
+cd frontend && bun install && bun run dev           # UI on :3000
 ```
 
-Run API (it will read statutes from Postgres when `POSTGRES_DSN` is set):
-```bash
-uv run uvicorn api.main:app --reload --port 8000
-```
+---
 
-Stop local Postgres:
-```bash
-docker compose -f docker-compose.postgres.yml down
-```
+## Legal Data Coverage
 
-## Key design decisions
+Lex Harvester currently covers:
 
-**Why source quotes are mandatory.** The hackathon rule is "no fabrication, must
-trace to public sources." Every extraction schema inherits from `SourceTracked`
-which requires a `source_quote` field. The `extract.llm` module verifies that
-the quoted text actually appears in the source document before accepting the
-extraction. Hallucinated quotes are silently dropped.
+- **California** — Vehicle Code
+- **New York** — Vehicle & Traffic Law
+- **Texas** — Transportation Code
 
-**Why local embeddings.** The semantic search uses
-`sentence-transformers/all-MiniLM-L6-v2` which runs on your laptop with no API
-calls. Embedding 10k chunks costs nothing in API budget and works offline.
+---
 
-**Why SQLite.** At hackathon scale (~100k chunks max), SQLite + numpy is faster
-than spinning up Postgres + pgvector. One file. No services to run.
+## Key Design Decisions
 
-**Why tool use over JSON prompting.** Claude's tool use mode is dramatically
-more reliable for structured extraction. Pydantic validates the output;
-malformed responses are rejected.
+<details>
+<summary><strong>Why source quotes are mandatory</strong></summary>
 
-**Why filesystem as the contract between fetchers and parsers.** Each layer
-in `ingest/` writes to disk and the next layer reads from disk. Fetchers
-don't import parsers; parsers don't import fetchers. This means you can
-re-run any layer independently, mix and match sources, and recover from a
-killed run without losing state.
+Every result Lex Harvester returns must trace back to a real source document. The extraction pipeline verifies that quoted text actually appears in the source before accepting it — hallucinated quotes are silently dropped and never shown to the user. If we couldn't verify it, we didn't use it.
 
-## Quick reference
+</details>
 
-```python
-# Statutes (the unified corpus)
-from ingest.parsers import StatuteSection, parse_section_html, parse_public_law_html
-# Or just read data/parsed/jsonl/<juris>/<CODE>.jsonl directly
+<details>
+<summary><strong>Why structured extraction over freeform AI responses</strong></summary>
 
-# Generic scrape
-from ingest.scrape import fetch, fetch_many, fetch_bytes
-from ingest.courtlistener import search_opinions, fetch_opinion
-from ingest.parse_pdf import extract_text, extract_full_text
+Freeform LLM responses are hard to validate. By using Claude's tool use mode with strict Pydantic schemas, every output is machine-validated before it reaches the UI — malformed or incomplete responses are rejected outright.
 
-# Store
-from store.db import Database
-db = Database("hackathon.db")
-db.init_schema()
+</details>
 
-# Extract
-from extract.llm import extract, extract_many
-from extract.schemas import CaseMetadata, Verdict, DocketEntry, Attorney
-result = extract(text, Verdict, "Extract the verdict.")
+---
 
-# Search
-from search.semantic import SemanticIndex
-idx = SemanticIndex(db)
-idx.index_document(doc_id, text)
-hits = idx.search("query text", top_k=10)
 
-# Demo (React UI — preferred)
-# Terminal 1: uv run uvicorn api.main:app --reload --port 8000
-# Terminal 2: cd frontend && bun install && bun run dev
-
-# Demo (legacy Streamlit)
-# uv run streamlit run demo/app.py
-```
-
-## What's NOT here (and why)
-
-- **No agentic framework.** If you need agents, build them on the day with
-  raw `asyncio.gather` and direct Anthropic SDK calls. LangGraph/CrewAI/etc
-  will cost more time than they save in 6.5 hours.
-
-- **No Playwright browser pre-installed.** 80% of likely sources are JSON APIs
-  or static HTML. If you hit a JS-heavy site, install Chromium in 60 seconds:
-  `uv run playwright install chromium`. (We tried Playwright for FindLaw —
-  Cloudflare blocked us anyway. `public.law` works without a browser.)
-
-- ~~**No frontend build system.**~~ — superseded. The repo now ships with
-  `frontend/` (React + Vite + shadcn/ui via [case-compass]). Streamlit demo
-  remains under `demo/` if you'd rather skip Bun.
-
-  [case-compass]: https://github.com/FouzanAbdullah/case-compass
-
-- **No vector database.** SQLite + brute-force cosine is fine at this scale.
+<!-- Badge definitions -->
+[contributors-badge]: https://img.shields.io/badge/contributors-5-blue
+[license-badge]: https://img.shields.io/badge/License-MIT-green.svg
+[python-badge]: https://img.shields.io/badge/Python-3.11+-blue?logo=python
+[react-badge]: https://img.shields.io/badge/React-Vite-61DAFB?logo=react
